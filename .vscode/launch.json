@@ -1,0 +1,27 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Urban AI Quality Assistant (Web UI)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "urban_ai_assistant",
+      "args": ["--serve", "--port", "8000"],
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src"
+      },
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Ask Urban AI Assistant (CLI)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "urban_ai_assistant",
+      "args": ["--station", "downtown-metro", "--ask", "Is it safe to run outside?"],
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src"
+      },
+      "console": "integratedTerminal"
+    }
+  ]
+}

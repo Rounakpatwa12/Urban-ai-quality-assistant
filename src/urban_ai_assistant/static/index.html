@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Urban AI Quality Assistant</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <header class="site-header" role="banner">
+    <div class="container header-inner">
+      <div>
+        <h1>Urban AI Quality Assistant</h1>
+        <p class="subtitle">Real-time EPA AQI analysis, short-term forecasting, and inclusive urban guidance</p>
+      </div>
+      <div class="header-actions">
+        <button id="contrast-toggle" type="button" class="btn btn-secondary" aria-pressed="false">
+          High Contrast: Off
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container" tabindex="-1">
+    <section class="controls-bar card" aria-label="Monitoring station and audience settings">
+      <div class="control-group">
+        <label for="station-select">Urban Monitoring Zone</label>
+        <select id="station-select" name="station"></select>
+      </div>
+      <div class="control-group">
+        <label for="profile-select">Guidance Profile</label>
+        <select id="profile-select" name="profile">
+          <option value="general">General Public</option>
+          <option value="sensitive">Sensitive Groups (Asthma / Children / Seniors)</option>
+          <option value="commuter">Daily Commuter</option>
+          <option value="planner">Urban Planner / Policy</option>
+        </select>
+      </div>
+    </section>
+
+    <div class="grid-layout">
+      <section class="card aqi-overview" aria-labelledby="overview-heading">
+        <h2 id="overview-heading">Current Air Quality Overview</h2>
+        <div id="aqi-live-region" class="aqi-hero" aria-live="polite">
+          <div class="aqi-badge" id="aqi-badge">--</div>
+          <div>
+            <p class="aqi-category" id="aqi-category">Loading...</p>
+            <p class="aqi-meta" id="aqi-meta"></p>
+            <p class="aqi-summary" id="aqi-summary"></p>
+          </div>
+        </div>
+
+        <h3>3-Hour PM2.5 Trend Forecast</h3>
+        <div id="forecast-box" class="forecast-box" aria-live="polite"></div>
+
+        <h3>Pollutant Breakdown</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Pollutant</th>
+                <th scope="col">Reading</th>
+                <th scope="col">Sub-AQI</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody id="breakdown-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card assistant-panel" aria-labelledby="assistant-heading">
+        <h2 id="assistant-heading">Ask the Urban AI Assistant</h2>
+        <p class="help-text">Ask about outdoor exercise, 3-hour forecasts, sensitive group safety, or urban policy.</p>
+
+        <div class="quick-prompts" role="group" aria-label="Sample questions">
+          <button type="button" class="btn btn-chip" data-question="Is it safe to run outside right now?">Safe to run?</button>
+          <button type="button" class="btn btn-chip" data-question="What is the 3-hour forecast?">3-hour forecast</button>
+          <button type="button" class="btn btn-chip" data-question="What should sensitive groups do?">Sensitive groups</button>
+          <button type="button" class="btn btn-chip" data-question="What urban planning actions help reduce pollution here?">Urban policy</button>
+        </div>
+
+        <form id="ask-form" class="ask-form">
+          <label for="question-input">Your Question</label>
+          <div class="input-row">
+            <input
+              id="question-input"
+              name="question"
+              type="text"
+              maxlength="500"
+              required
+              placeholder="e.g., Is it safe to bike to work this hour?"
+            >
+            <button type="submit" class="btn btn-primary">Ask AI</button>
+          </div>
+        </form>
+
+        <div id="assistant-response" class="assistant-response" aria-live="polite">
+          <p class="muted">Select a quick prompt or ask your own question to receive tailored guidance.</p>
+        </div>
+      </section>
+    </div>
+
+    <section class="card simulator-panel" aria-labelledby="simulator-heading">
+      <h2 id="simulator-heading">Interactive Pollutant Simulator</h2>
+      <p class="help-text">Adjust concentrations to test how EPA AQI and recommendations respond in real time.</p>
+      <form id="simulator-form" class="sim-grid">
+        <div class="sim-field">
+          <label for="sim-pm25">PM2.5 (µg/m³)</label>
+          <input id="sim-pm25" name="pm25" type="number" min="0" max="1000" step="0.1" value="38.2" required>
+        </div>
+        <div class="sim-field">
+          <label for="sim-pm10">PM10 (µg/m³)</label>
+          <input id="sim-pm10" name="pm10" type="number" min="0" max="1000" step="0.1" value="72.0" required>
+        </div>
+        <div class="sim-field">
+          <label for="sim-o3">O3 (ppb)</label>
+          <input id="sim-o3" name="o3" type="number" min="0" max="1000" step="0.1" value="48.0" required>
+        </div>
+        <div class="sim-field">
+          <label for="sim-no2">NO2 (ppb)</label>
+          <input id="sim-no2" name="no2" type="number" min="0" max="2000" step="0.1" value="64.0" required>
+        </div>
+        <div class="sim-field">
+          <label for="sim-so2">SO2 (ppb)</label>
+          <input id="sim-so2" name="so2" type="number" min="0" max="1000" step="0.1" value="14.0" required>
+        </div>
+        <div class="sim-field">
+          <label for="sim-co">CO (ppm)</label>
+          <input id="sim-co" name="co" type="number" min="0" max="100" step="0.1" value="2.1" required>
+        </div>
+        <div class="sim-actions">
+          <button type="submit" class="btn btn-primary">Run Simulation</button>
+          <button type="button" id="reset-sim-btn" class="btn btn-secondary">Reset to Station</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <footer class="site-footer" role="contentinfo">
+    <div class="container">
+      <p>Urban AI Quality Assistant — Built with EPA AQI standards, strict input validation, and WCAG 2.1 AA accessibility.</p>
+    </div>
+  </footer>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
