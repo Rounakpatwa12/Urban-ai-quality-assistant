@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import mimetypes
+from functools import lru_cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,6 +18,7 @@ from .assistant import (
     answer_urban_query,
     build_stations_summary,
     generate_recommendations,
+    get_ranked_stations,
 )
 from .security import (
     MAX_REQUEST_BODY_BYTES,
@@ -27,6 +30,13 @@ from .security import (
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+@lru_cache(maxsize=16)
+def _load_static_asset(target: Path) -> Tuple[str, bytes]:
+    """Read and cache static frontend assets in memory for fast serving."""
+    content_type, _ = mimetypes.guess_type(str(target))
+    return f"{content_type or 'application/octet-stream'}; charset=utf-8", target.read_bytes()
 
 
 class UrbanAssistantHandler(BaseHTTPRequestHandler):
@@ -56,11 +66,11 @@ class UrbanAssistantHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Resource not found."})
             return
 
-        content_type, _ = mimetypes.guess_type(str(target))
-        data = target.read_bytes()
+        content_type, data = _load_static_asset(target)
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", f"{content_type or 'application/octet-stream'}; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=300")
         for header_name, header_val in security_headers(is_api=False).items():
             self.send_header(header_name, header_val)
         self.end_headers()
@@ -99,27 +109,45 @@ class UrbanAssistantHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _handle_analyze(self, body: Dict[str, Any]) -> None:
+        readings = validate_readings_payload(body.get("readings"))
+        profile = validate_profile(body.get("profile"))
+        analysis = analyze_pollutants(readings)
+        recommendations = generate_recommendations(analysis, profile=profile)
+        self._send_json(HTTPStatus.OK, {"analysis": analysis, "recommendations": recommendations})
+
+    def _handle_ask(self, body: Dict[str, Any]) -> None:
+        question = body.get("question", "")
+        if not isinstance(question, str):
+            raise ValueError("'question' must be a string.")
+        station_id = str(body.get("station_id", "downtown-metro"))
+        if station_id not in URBAN_STATIONS:
+            raise ValueError(f"Unknown station_id: {station_id!r}")
+        profile = validate_profile(body.get("profile"))
+        custom_raw = body.get("readings")
+        custom_readings = validate_readings_payload(custom_raw) if custom_raw is not None else None
+        reply = answer_urban_query(
+            question=question,
+            station_id=station_id,
+            profile=profile,
+            custom_readings=custom_readings,
+        )
+        self._send_json(HTTPStatus.OK, reply)
+
     def do_GET(self) -> None:  # noqa: N802
         """Handle GET requests for health, stations, comparison, and static UI."""
         if not self._check_rate_limit():
             return
 
         path = urlparse(self.path).path
-
         if path == "/api/health":
             self._send_json(HTTPStatus.OK, {"status": "ok", "service": "urban-ai-quality-assistant"})
             return
-
         if path == "/api/stations":
             self._send_json(HTTPStatus.OK, {"stations": build_stations_summary()})
             return
-
         if path == "/api/compare":
-            ranked = sorted(
-                build_stations_summary(),
-                key=lambda item: int(item["analysis"]["overall_aqi"]),  # type: ignore[index]
-            )
-            self._send_json(HTTPStatus.OK, {"ranked_stations": ranked})
+            self._send_json(HTTPStatus.OK, {"ranked_stations": get_ranked_stations()})
             return
 
         self._send_static(path)
@@ -133,38 +161,11 @@ class UrbanAssistantHandler(BaseHTTPRequestHandler):
         try:
             body = self._read_json_body()
             if path == "/api/analyze":
-                readings = validate_readings_payload(body.get("readings"))
-                profile = validate_profile(body.get("profile"))
-                analysis = analyze_pollutants(readings)
-                recommendations = generate_recommendations(analysis, profile=profile)
-                self._send_json(
-                    HTTPStatus.OK,
-                    {
-                        "analysis": analysis,
-                        "recommendations": recommendations,
-                    },
-                )
+                self._handle_analyze(body)
                 return
-
             if path == "/api/ask":
-                question = body.get("question", "")
-                if not isinstance(question, str):
-                    raise ValueError("'question' must be a string.")
-                station_id = str(body.get("station_id", "downtown-metro"))
-                if station_id not in URBAN_STATIONS:
-                    raise ValueError(f"Unknown station_id: {station_id!r}")
-                profile = validate_profile(body.get("profile"))
-                custom_raw = body.get("readings")
-                custom_readings = validate_readings_payload(custom_raw) if custom_raw is not None else None
-                reply = answer_urban_query(
-                    question=question,
-                    station_id=station_id,
-                    profile=profile,
-                    custom_readings=custom_readings,
-                )
-                self._send_json(HTTPStatus.OK, reply)
+                self._handle_ask(body)
                 return
-
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "API endpoint not found."})
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -175,16 +176,19 @@ def create_server(host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPSer
     return ThreadingHTTPServer((host, port), UrbanAssistantHandler)
 
 
+logger = logging.getLogger(__name__)
+
+
 def run_server(host: str = "127.0.0.1", port: int = 8000) -> Tuple[str, int]:
     """Start the HTTP server and block until interrupted."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     server = create_server(host=host, port=port)
     actual_host, actual_port = server.server_address[:2]
-    print(f"Urban AI Quality Assistant running at http://{actual_host}:{actual_port}")
-    print("Press Ctrl+C to stop the server.")
+    logger.info("Urban AI Quality Assistant running at http://%s:%s", actual_host, actual_port)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down Urban AI Quality Assistant...")
+        logger.info("Shutting down Urban AI Quality Assistant...")
     finally:
         server.server_close()
     return str(actual_host), int(actual_port)

@@ -1,13 +1,14 @@
 """Urban environmental datasets, forecasting, and AI assistant engine.
 
 Provides curated urban station profiles, lightweight linear-regression
-trend forecasting, city-wide zone comparison, and a deterministic AI assistant
-for citizens, sensitive groups, commuters, and urban planners.
+trend forecasting, cached city-wide zone comparison, and a deterministic AI
+assistant for citizens, sensitive groups, commuters, and urban planners.
 """
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from functools import lru_cache
+from typing import Dict, List, Optional, Tuple
 
 from .aqi import analyze_pollutants
 
@@ -51,30 +52,35 @@ URBAN_STATIONS: Dict[str, Dict[str, object]] = {
     },
 }
 
+_POLLUTANT_GUIDANCE: Dict[str, str] = {
+    "pm25": "Particulate matter is the primary driver: use MERV-13/HEPA filtration indoors and avoid roadside corridors.",
+    "pm10": "Particulate matter is the primary driver: use MERV-13/HEPA filtration indoors and avoid roadside corridors.",
+    "o3": "Ground-level ozone peaks in afternoon sunlight: schedule outdoor exercise before 10:00 AM or after sunset.",
+    "no2": "Traffic combustion gases are elevated: favor electric transit or routes separated from arterial roadways.",
+    "co": "Traffic combustion gases are elevated: favor electric transit or routes separated from arterial roadways.",
+    "so2": "Sulfur dioxide is elevated: stay upwind of industrial corridors and monitor respiratory comfort.",
+}
+
+_AUDIENCE_GUIDANCE: Dict[str, str] = {
+    "sensitive": "Sensitive-group protocol: keep rescue inhalers accessible and check hourly AQI before going out.",
+    "commuter": "Commuter tip: switch vehicle HVAC to recirculation mode in congestion or choose greenway bike paths.",
+    "planner": "Urban planning insight: expand roadside tree canopy, enforce low-emission zones, and incentivize off-peak freight.",
+}
+
 
 def forecast_pm25(history: List[float], steps_ahead: int = 3) -> Dict[str, object]:
-    """Forecast short-term PM2.5 trend using ordinary least squares regression.
-
-    Args:
-        history: Chronological PM2.5 concentrations (minimum 2 points).
-        steps_ahead: Number of future hourly intervals to predict (1..12).
-
-    Returns:
-        Dictionary containing predicted values, slope, trend direction, and
-        predicted AQI at the final horizon.
-    """
+    """Forecast short-term PM2.5 trend using ordinary least squares regression."""
     if len(history) < 2:
         raise ValueError("At least 2 historical data points are required for forecasting.")
     if not 1 <= steps_ahead <= 12:
         raise ValueError("steps_ahead must be between 1 and 12.")
 
     n = len(history)
-    xs = list(range(n))
-    mean_x = sum(xs) / n
+    mean_x = (n - 1) / 2.0
     mean_y = sum(history) / n
 
-    numerator = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, history))
-    denominator = sum((x - mean_x) ** 2 for x in xs)
+    numerator = sum((x - mean_x) * (y - mean_y) for x, y in enumerate(history))
+    denominator = sum((x - mean_x) ** 2 for x in range(n))
     slope = numerator / denominator if denominator > 0 else 0.0
     intercept = mean_y - slope * mean_x
 
@@ -107,38 +113,11 @@ def generate_recommendations(
     dominant = str(analysis["dominant_pollutant"])
     audience = profile.strip().lower()
 
-    recs: List[str] = []
-    if aqi <= 50:
-        recs.append("Air quality is ideal for outdoor walking, cycling, and community events.")
-    elif aqi <= 100:
-        recs.append("Outdoor activities are generally safe; sensitive individuals should monitor symptoms.")
-    elif aqi <= 150:
-        recs.append("Reduce prolonged or heavy outdoor exertion; prefer shaded, low-traffic routes.")
-    elif aqi <= 200:
-        recs.append("Move vigorous workouts indoors and keep windows closed during peak traffic hours.")
-    else:
-        recs.append(
-            "Avoid outdoor exertion, run HEPA indoor air filtration, and wear a well-fitted N95/KN95 mask outside."
-        )
-
-    pollutant_tips = {
-        "pm25": "Particulate matter is the primary driver: use MERV-13/HEPA filtration indoors and avoid roadside corridors.",
-        "pm10": "Particulate matter is the primary driver: use MERV-13/HEPA filtration indoors and avoid roadside corridors.",
-        "o3": "Ground-level ozone peaks in afternoon sunlight: schedule outdoor exercise before 10:00 AM or after sunset.",
-        "no2": "Traffic combustion gases are elevated: favor electric transit or routes separated from arterial roadways.",
-        "co": "Traffic combustion gases are elevated: favor electric transit or routes separated from arterial roadways.",
-        "so2": "Sulfur dioxide is elevated: stay upwind of industrial corridors and monitor respiratory comfort.",
-    }
-    if dominant in pollutant_tips:
-        recs.append(pollutant_tips[dominant])
-
-    audience_tips = {
-        "sensitive": "Sensitive-group protocol: keep rescue inhalers accessible and check hourly AQI before going out.",
-        "commuter": "Commuter tip: switch vehicle HVAC to recirculation mode in congestion or choose greenway bike paths.",
-        "planner": "Urban planning insight: expand roadside tree canopy, enforce low-emission zones, and incentivize off-peak freight.",
-    }
-    if audience in audience_tips:
-        recs.append(audience_tips[audience])
+    recs: List[str] = [_aqi_activity_tip(aqi)]
+    if dominant in _POLLUTANT_GUIDANCE:
+        recs.append(_POLLUTANT_GUIDANCE[dominant])
+    if audience in _AUDIENCE_GUIDANCE:
+        recs.append(_AUDIENCE_GUIDANCE[audience])
 
     if forecast and forecast.get("direction") == "Rising":
         recs.append(
@@ -151,8 +130,22 @@ def generate_recommendations(
     return recs
 
 
-def build_stations_summary() -> List[Dict[str, object]]:
-    """Build analyzed, forecasted summaries for all urban monitoring zones."""
+def _aqi_activity_tip(aqi: int) -> str:
+    """Return baseline outdoor activity guidance for an AQI value."""
+    if aqi <= 50:
+        return "Air quality is ideal for outdoor walking, cycling, and community events."
+    if aqi <= 100:
+        return "Outdoor activities are generally safe; sensitive individuals should monitor symptoms."
+    if aqi <= 150:
+        return "Reduce prolonged or heavy outdoor exertion; prefer shaded, low-traffic routes."
+    if aqi <= 200:
+        return "Move vigorous workouts indoors and keep windows closed during peak traffic hours."
+    return "Avoid outdoor exertion, run HEPA indoor air filtration, and wear a well-fitted N95/KN95 mask outside."
+
+
+@lru_cache(maxsize=1)
+def _cached_station_summaries() -> Tuple[Dict[str, object], ...]:
+    """Precompute and cache analyzed station summaries for O(1) repeated lookups."""
     summaries: List[Dict[str, object]] = []
     for station_id, info in URBAN_STATIONS.items():
         readings = dict(info["readings"])  # type: ignore[arg-type]
@@ -173,7 +166,81 @@ def build_stations_summary() -> List[Dict[str, object]]:
                 "recommendations": generate_recommendations(analysis, forecast=forecast),
             }
         )
-    return summaries
+    return tuple(summaries)
+
+
+def build_stations_summary() -> List[Dict[str, object]]:
+    """Return analyzed, forecasted summaries for all urban monitoring zones."""
+    return list(_cached_station_summaries())
+
+
+@lru_cache(maxsize=1)
+def get_ranked_stations() -> List[Dict[str, object]]:
+    """Return all urban monitoring zones sorted from cleanest to highest AQI."""
+    return sorted(
+        _cached_station_summaries(),
+        key=lambda item: int(item["analysis"]["overall_aqi"]),  # type: ignore[index]
+    )
+
+
+def _format_intent_reply(
+    q_lower: str,
+    station: Dict[str, object],
+    analysis: Dict[str, object],
+    forecast: Dict[str, object],
+) -> Tuple[str, str]:
+    """Select the most relevant headline and detailed explanation for a query."""
+    aqi = int(analysis["overall_aqi"])
+    category = str(analysis["category"])
+    dominant_label = str(analysis["dominant_label"])
+
+    if any(word in q_lower for word in ("cleanest", "best", "compare", "worst", "ranking")):
+        ranked = get_ranked_stations()
+        cleanest, most_polluted = ranked[0], ranked[-1]
+        return (
+            f"City-Wide Comparison: {cleanest['name']} has the cleanest air",
+            f"Cleanest zone: {cleanest['name']} (AQI {cleanest['analysis']['overall_aqi']}). "  # type: ignore[index]
+            f"Highest exposure zone: {most_polluted['name']} (AQI {most_polluted['analysis']['overall_aqi']}). "  # type: ignore[index]
+            f"Selected zone ({station['name']}) is currently at AQI {aqi} ({category}).",
+        )
+
+    if any(word in q_lower for word in ("run", "exercise", "jog", "walk", "outdoor", "sport", "bike")):
+        safety = "safe for outdoor exercise" if aqi <= 100 else "better suited for indoor or low-intensity activity"
+        return (
+            f"Outdoor Activity Guidance for {station['name']}: Currently {safety}.",
+            f"The current AQI is {aqi} ({category}), driven primarily by {dominant_label}. "
+            f"Over the next 3 hours, the trend is {str(forecast['direction']).lower()} "
+            f"(projected AQI {forecast['horizon_aqi']}).",
+        )
+
+    if any(word in q_lower for word in ("forecast", "trend", "next", "hour", "tomorrow", "predict")):
+        preds = ", ".join(str(v) for v in forecast["predictions_pm25"])  # type: ignore[arg-type]
+        return (
+            f"Short-Term Air Quality Forecast for {station['name']}: {forecast['direction']}",
+            f"PM2.5 is changing at {forecast['slope_per_hour']} µg/m³ per hour. "
+            f"Predicted PM2.5 for the next 3 hours: {preds} µg/m³, "
+            f"reaching AQI {forecast['horizon_aqi']} ({forecast['horizon_category']}).",
+        )
+
+    if any(word in q_lower for word in ("policy", "city", "plan", "reduce", "traffic", "tree", "green")):
+        return (
+            f"Urban Sustainability Insights for {station['name']}",
+            f"Zone: {station['zone']}. Traffic index is {station['traffic_index']}/100 and green cover is "
+            f"{station['green_cover_pct']}%. Prioritizing clean transit corridors and expanding vegetative buffers "
+            f"can significantly reduce {dominant_label} exposure.",
+        )
+
+    if any(word in q_lower for word in ("asthma", "child", "elder", "sensitive", "health", "mask", "risk")):
+        return (
+            f"Health & Sensitive Group Advisory ({category} — AQI {aqi})",
+            str(analysis["health_summary"]),
+        )
+
+    return (
+        f"{station['name']} Status: AQI {aqi} ({category})",
+        f"Primary pollutant is {dominant_label}. {analysis['health_summary']} "
+        f"Short-term trend is {str(forecast['direction']).lower()}.",
+    )
 
 
 def answer_urban_query(
@@ -195,55 +262,7 @@ def answer_urban_query(
     history = list(station["hourly_pm25_history"])  # type: ignore[arg-type]
     forecast = forecast_pm25(history, steps_ahead=3)
     recs = generate_recommendations(analysis, profile=profile, forecast=forecast)
-
-    q_lower = cleaned_q.lower()
-    aqi = int(analysis["overall_aqi"])
-    category = str(analysis["category"])
-    dominant_label = str(analysis["dominant_label"])
-
-    if any(word in q_lower for word in ("cleanest", "best", "compare", "worst", "ranking")):
-        all_zones = build_stations_summary()
-        sorted_zones = sorted(all_zones, key=lambda item: int(item["analysis"]["overall_aqi"]))  # type: ignore[index]
-        cleanest = sorted_zones[0]
-        most_polluted = sorted_zones[-1]
-        headline = f"City-Wide Comparison: {cleanest['name']} has the cleanest air"
-        details = (
-            f"Cleanest zone: {cleanest['name']} (AQI {cleanest['analysis']['overall_aqi']}). "  # type: ignore[index]
-            f"Highest exposure zone: {most_polluted['name']} (AQI {most_polluted['analysis']['overall_aqi']}). "  # type: ignore[index]
-            f"Selected zone ({station['name']}) is currently at AQI {aqi} ({category})."
-        )
-    elif any(word in q_lower for word in ("run", "exercise", "jog", "walk", "outdoor", "sport", "bike")):
-        safety = "safe for outdoor exercise" if aqi <= 100 else "better suited for indoor or low-intensity activity"
-        headline = f"Outdoor Activity Guidance for {station['name']}: Currently {safety}."
-        details = (
-            f"The current AQI is {aqi} ({category}), driven primarily by {dominant_label}. "
-            f"Over the next 3 hours, the trend is {str(forecast['direction']).lower()} "
-            f"(projected AQI {forecast['horizon_aqi']})."
-        )
-    elif any(word in q_lower for word in ("forecast", "trend", "next", "hour", "tomorrow", "predict")):
-        headline = f"Short-Term Air Quality Forecast for {station['name']}: {forecast['direction']}"
-        details = (
-            f"PM2.5 is changing at {forecast['slope_per_hour']} µg/m³ per hour. "
-            f"Predicted PM2.5 for the next 3 hours: {', '.join(str(v) for v in forecast['predictions_pm25'])} µg/m³, "
-            f"reaching AQI {forecast['horizon_aqi']} ({forecast['horizon_category']})."
-        )
-    elif any(word in q_lower for word in ("policy", "city", "plan", "reduce", "traffic", "tree", "green")):
-        headline = f"Urban Sustainability Insights for {station['name']}"
-        details = (
-            f"Zone: {station['zone']}. Traffic index is {station['traffic_index']}/100 and green cover is "
-            f"{station['green_cover_pct']}%. Prioritizing clean transit corridors and expanding vegetative buffers "
-            f"can significantly reduce {dominant_label} exposure."
-        )
-    elif any(word in q_lower for word in ("asthma", "child", "elder", "sensitive", "health", "mask", "risk")):
-        headline = f"Health & Sensitive Group Advisory ({category} — AQI {aqi})"
-        details = str(analysis["health_summary"])
-    else:
-        headline = f"{station['name']} Status: AQI {aqi} ({category})"
-        details = (
-            f"Primary pollutant is {dominant_label}. {analysis['health_summary']} "
-            f"Short-term trend is {str(forecast['direction']).lower()}."
-        )
-
+    headline, details = _format_intent_reply(cleaned_q.lower(), station, analysis, forecast)
     confidence = round(max(0.72, min(0.96, 0.94 - abs(float(forecast["slope_per_hour"])) * 0.02)), 2)
 
     return {
@@ -252,8 +271,8 @@ def answer_urban_query(
         "headline": headline,
         "answer": details,
         "recommendations": recs,
-        "aqi": aqi,
-        "category": category,
+        "aqi": int(analysis["overall_aqi"]),
+        "category": str(analysis["category"]),
         "forecast": forecast,
         "confidence": confidence,
     }

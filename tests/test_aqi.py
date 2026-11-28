@@ -20,6 +20,18 @@ class TestAQICalculations(unittest.TestCase):
         usg = calculate_sub_index("pm25", 45.0)
         self.assertTrue(101 <= usg <= 150)
 
+    def test_all_supported_pollutants(self) -> None:
+        for pollutant, value in (
+            ("pm25", 12.0),
+            ("pm10", 50.0),
+            ("o3", 60.0),
+            ("no2", 50.0),
+            ("so2", 30.0),
+            ("co", 4.0),
+        ):
+            sub_aqi = calculate_sub_index(pollutant, value)
+            self.assertTrue(0 <= sub_aqi <= 500)
+
     def test_analyze_pollutants_dominant_driver(self) -> None:
         result = analyze_pollutants({"pm25": 8.0, "o3": 90.0})
         self.assertEqual(result["dominant_pollutant"], "o3")
@@ -29,6 +41,8 @@ class TestAQICalculations(unittest.TestCase):
     def test_category_lookup(self) -> None:
         self.assertEqual(get_aqi_category(25).name, "Good")
         self.assertEqual(get_aqi_category(75).name, "Moderate")
+        self.assertEqual(get_aqi_category(175).name, "Unhealthy")
+        self.assertEqual(get_aqi_category(250).name, "Very Unhealthy")
         self.assertEqual(get_aqi_category(350).name, "Hazardous")
 
     def test_invalid_inputs_raise_value_error(self) -> None:
@@ -38,6 +52,8 @@ class TestAQICalculations(unittest.TestCase):
             calculate_sub_index("pm25", -1.0)
         with self.assertRaises(ValueError):
             calculate_sub_index("pm25", float("nan"))
+        with self.assertRaises(ValueError):
+            calculate_sub_index("pm25", float("inf"))
         with self.assertRaises(ValueError):
             analyze_pollutants({})
 

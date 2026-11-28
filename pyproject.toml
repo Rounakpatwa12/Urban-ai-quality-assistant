@@ -13,3 +13,10 @@ dependencies = []
 
 [project.scripts]
 urban-ai-assistant = "urban_ai_assistant.__main__:main"
+
+[tool.ruff]
+line-length = 115
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B"]

@@ -18,7 +18,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Bytecode syntax verification
+        run: python -m compileall -q src tests run.py
       - name: Run unit and integration tests
         run: python -m unittest discover -s tests -v
-      - name: Verify CLI smoke check
-        run: python run.py --station downtown-metro --ask "Is it safe to run outside?"
+      - name: Verify CLI smoke checks
+        run: |
+          python run.py --compare
+          python run.py --station downtown-metro --ask "Is it safe to run outside?"

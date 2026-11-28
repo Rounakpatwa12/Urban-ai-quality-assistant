@@ -48,7 +48,7 @@
     <div class="grid-layout">
       <section class="card aqi-overview" aria-labelledby="overview-heading">
         <h2 id="overview-heading">Current Air Quality Overview</h2>
-        <div id="aqi-live-region" class="aqi-hero" role="status" aria-live="polite">
+        <div id="aqi-live-region" class="aqi-hero" role="status" aria-live="polite" aria-atomic="true">
           <div class="aqi-badge" id="aqi-badge" aria-label="Air Quality Index score">--</div>
           <div>
             <p class="aqi-category" id="aqi-category">Loading...</p>
@@ -58,7 +58,7 @@
         </div>
 
         <h3>3-Hour PM2.5 Trend Forecast</h3>
-        <div id="forecast-box" class="forecast-box" role="status" aria-live="polite"></div>
+        <div id="forecast-box" class="forecast-box" role="status" aria-live="polite" aria-atomic="true"></div>
 
         <h3>Pollutant Breakdown</h3>
         <div class="table-wrap">
@@ -99,6 +99,7 @@
               name="question"
               type="text"
               maxlength="500"
+              autocomplete="off"
               required
               aria-describedby="assistant-help"
               placeholder="e.g., Is it safe to bike to work this hour?"
@@ -107,7 +108,7 @@
           </div>
         </form>
 
-        <div id="assistant-response" class="assistant-response" role="status" aria-live="polite">
+        <div id="assistant-response" class="assistant-response" role="status" aria-live="polite" aria-atomic="true">
           <p class="muted">Select a quick prompt or ask your own question to receive tailored guidance.</p>
         </div>
       </section>

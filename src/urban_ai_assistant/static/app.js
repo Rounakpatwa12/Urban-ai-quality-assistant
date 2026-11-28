@@ -4,8 +4,8 @@
  * Urban AI Quality Assistant frontend controller.
  * Uses safe DOM textContent rendering and WCAG 2.1 AA live regions.
  */
-
-const state = {
+(() => {
+  const state = {
   stations: [],
   currentStation: null,
   customReadings: null,
@@ -281,4 +281,5 @@ resetSimBtn.addEventListener("click", () => {
   }
 });
 
-loadStations();
+  loadStations();
+})();
