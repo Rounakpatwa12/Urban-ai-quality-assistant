@@ -1,17 +1,15 @@
 """Urban environmental datasets, forecasting, and AI assistant engine.
 
 Provides curated urban station profiles, lightweight linear-regression
-trend forecasting, and an intelligent, deterministic AI assistant that
-answers user questions about urban air quality, commute safety, indoor air,
-and policy interventions.
+trend forecasting, city-wide zone comparison, and a deterministic AI assistant
+for citizens, sensitive groups, commuters, and urban planners.
 """
 
 from __future__ import annotations
 
-import math
 from typing import Dict, List, Optional
 
-from .aqi import analyze_pollutants, get_aqi_category
+from .aqi import analyze_pollutants
 
 # Curated urban monitoring profiles for immediate offline exploration
 URBAN_STATIONS: Dict[str, Dict[str, object]] = {
@@ -80,10 +78,7 @@ def forecast_pm25(history: List[float], steps_ahead: int = 3) -> Dict[str, objec
     slope = numerator / denominator if denominator > 0 else 0.0
     intercept = mean_y - slope * mean_x
 
-    predictions: List[float] = []
-    for step in range(1, steps_ahead + 1):
-        raw_pred = intercept + slope * (n - 1 + step)
-        predictions.append(round(max(0.0, raw_pred), 2))
+    predictions = [round(max(0.0, intercept + slope * (n - 1 + step)), 2) for step in range(1, steps_ahead + 1)]
 
     if slope > 0.5:
         direction = "Rising"
@@ -113,7 +108,6 @@ def generate_recommendations(
     audience = profile.strip().lower()
 
     recs: List[str] = []
-
     if aqi <= 50:
         recs.append("Air quality is ideal for outdoor walking, cycling, and community events.")
     elif aqi <= 100:
@@ -123,23 +117,28 @@ def generate_recommendations(
     elif aqi <= 200:
         recs.append("Move vigorous workouts indoors and keep windows closed during peak traffic hours.")
     else:
-        recs.append("Avoid outdoor exertion, run HEPA indoor air filtration, and wear a well-fitted N95/KN95 mask outside.")
+        recs.append(
+            "Avoid outdoor exertion, run HEPA indoor air filtration, and wear a well-fitted N95/KN95 mask outside."
+        )
 
-    if dominant in {"pm25", "pm10"}:
-        recs.append("Particulate matter is the primary driver: use MERV-13/HEPA filtration indoors and avoid roadside corridors.")
-    elif dominant == "o3":
-        recs.append("Ground-level ozone peaks in afternoon sunlight: schedule outdoor exercise before 10:00 AM or after sunset.")
-    elif dominant in {"no2", "co"}:
-        recs.append("Traffic combustion gases are elevated: favor electric transit or routes separated from arterial roadways.")
-    elif dominant == "so2":
-        recs.append("Sulfur dioxide is elevated: stay upwind of industrial corridors and monitor respiratory comfort.")
+    pollutant_tips = {
+        "pm25": "Particulate matter is the primary driver: use MERV-13/HEPA filtration indoors and avoid roadside corridors.",
+        "pm10": "Particulate matter is the primary driver: use MERV-13/HEPA filtration indoors and avoid roadside corridors.",
+        "o3": "Ground-level ozone peaks in afternoon sunlight: schedule outdoor exercise before 10:00 AM or after sunset.",
+        "no2": "Traffic combustion gases are elevated: favor electric transit or routes separated from arterial roadways.",
+        "co": "Traffic combustion gases are elevated: favor electric transit or routes separated from arterial roadways.",
+        "so2": "Sulfur dioxide is elevated: stay upwind of industrial corridors and monitor respiratory comfort.",
+    }
+    if dominant in pollutant_tips:
+        recs.append(pollutant_tips[dominant])
 
-    if audience == "sensitive":
-        recs.append("Sensitive-group protocol: keep rescue inhalers accessible and check hourly AQI before going out.")
-    elif audience == "commuter":
-        recs.append("Commuter tip: switch vehicle HVAC to recirculation mode in congestion or choose greenway bike paths.")
-    elif audience == "planner":
-        recs.append("Urban planning insight: expand roadside tree canopy, enforce low-emission zones, and incentivize off-peak freight.")
+    audience_tips = {
+        "sensitive": "Sensitive-group protocol: keep rescue inhalers accessible and check hourly AQI before going out.",
+        "commuter": "Commuter tip: switch vehicle HVAC to recirculation mode in congestion or choose greenway bike paths.",
+        "planner": "Urban planning insight: expand roadside tree canopy, enforce low-emission zones, and incentivize off-peak freight.",
+    }
+    if audience in audience_tips:
+        recs.append(audience_tips[audience])
 
     if forecast and forecast.get("direction") == "Rising":
         recs.append(
@@ -152,17 +151,38 @@ def generate_recommendations(
     return recs
 
 
+def build_stations_summary() -> List[Dict[str, object]]:
+    """Build analyzed, forecasted summaries for all urban monitoring zones."""
+    summaries: List[Dict[str, object]] = []
+    for station_id, info in URBAN_STATIONS.items():
+        readings = dict(info["readings"])  # type: ignore[arg-type]
+        analysis = analyze_pollutants(readings)
+        history = list(info["hourly_pm25_history"])  # type: ignore[arg-type]
+        forecast = forecast_pm25(history, steps_ahead=3)
+        summaries.append(
+            {
+                "id": station_id,
+                "name": info["name"],
+                "zone": info["zone"],
+                "traffic_index": info["traffic_index"],
+                "green_cover_pct": info["green_cover_pct"],
+                "readings": readings,
+                "hourly_pm25_history": history,
+                "analysis": analysis,
+                "forecast": forecast,
+                "recommendations": generate_recommendations(analysis, forecast=forecast),
+            }
+        )
+    return summaries
+
+
 def answer_urban_query(
     question: str,
     station_id: str = "downtown-metro",
     profile: str = "general",
     custom_readings: Optional[Dict[str, float]] = None,
 ) -> Dict[str, object]:
-    """Answer natural-language questions using current station data and AI heuristics.
-
-    Designed for deterministic, zero-error offline execution with clear
-    intent matching and transparent reasoning.
-    """
+    """Answer natural-language questions using current station data and AI heuristics."""
     cleaned_q = question.strip()
     if not cleaned_q:
         raise ValueError("Please enter a question for the Urban AI Assistant.")
@@ -181,8 +201,18 @@ def answer_urban_query(
     category = str(analysis["category"])
     dominant_label = str(analysis["dominant_label"])
 
-    # Intent-driven structured response
-    if any(word in q_lower for word in ("run", "exercise", "jog", "walk", "outdoor", "sport", "bike")):
+    if any(word in q_lower for word in ("cleanest", "best", "compare", "worst", "ranking")):
+        all_zones = build_stations_summary()
+        sorted_zones = sorted(all_zones, key=lambda item: int(item["analysis"]["overall_aqi"]))  # type: ignore[index]
+        cleanest = sorted_zones[0]
+        most_polluted = sorted_zones[-1]
+        headline = f"City-Wide Comparison: {cleanest['name']} has the cleanest air"
+        details = (
+            f"Cleanest zone: {cleanest['name']} (AQI {cleanest['analysis']['overall_aqi']}). "  # type: ignore[index]
+            f"Highest exposure zone: {most_polluted['name']} (AQI {most_polluted['analysis']['overall_aqi']}). "  # type: ignore[index]
+            f"Selected zone ({station['name']}) is currently at AQI {aqi} ({category})."
+        )
+    elif any(word in q_lower for word in ("run", "exercise", "jog", "walk", "outdoor", "sport", "bike")):
         safety = "safe for outdoor exercise" if aqi <= 100 else "better suited for indoor or low-intensity activity"
         headline = f"Outdoor Activity Guidance for {station['name']}: Currently {safety}."
         details = (

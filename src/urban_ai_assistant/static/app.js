@@ -1,30 +1,77 @@
 "use strict";
 
+/**
+ * Urban AI Quality Assistant frontend controller.
+ * Uses safe DOM textContent rendering and WCAG 2.1 AA live regions.
+ */
+
 const state = {
   stations: [],
   currentStation: null,
   customReadings: null,
 };
 
+const POLLUTANT_KEYS = ["pm25", "pm10", "o3", "no2", "so2", "co"];
+
 const stationSelect = document.getElementById("station-select");
 const profileSelect = document.getElementById("profile-select");
 const contrastToggle = document.getElementById("contrast-toggle");
+const textScaleToggle = document.getElementById("text-scale-toggle");
 const aqiBadge = document.getElementById("aqi-badge");
 const aqiCategory = document.getElementById("aqi-category");
 const aqiMeta = document.getElementById("aqi-meta");
 const aqiSummary = document.getElementById("aqi-summary");
 const forecastBox = document.getElementById("forecast-box");
 const breakdownBody = document.getElementById("breakdown-body");
+const comparisonBody = document.getElementById("comparison-body");
 const askForm = document.getElementById("ask-form");
 const questionInput = document.getElementById("question-input");
 const assistantResponse = document.getElementById("assistant-response");
 const simulatorForm = document.getElementById("simulator-form");
 const resetSimBtn = document.getElementById("reset-sim-btn");
 
+/**
+ * Assign plain text to an element without HTML injection risk.
+ * @param {HTMLElement} element
+ * @param {string} text
+ */
 function setSafeText(element, text) {
   element.textContent = text;
 }
 
+/**
+ * Create a table cell with safe text content.
+ * @param {string} text
+ * @returns {HTMLTableCellElement}
+ */
+function createCell(text) {
+  const td = document.createElement("td");
+  setSafeText(td, text);
+  return td;
+}
+
+/**
+ * Send a JSON POST request and return parsed response data.
+ * @param {string} url
+ * @param {object} payload
+ * @returns {Promise<{ok: boolean, data: any}>}
+ */
+async function postJson(url, payload) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  return { ok: res.ok, data };
+}
+
+/**
+ * Render current AQI overview, forecast, and pollutant breakdown table.
+ * @param {object} analysis
+ * @param {object|null} forecast
+ * @param {string} zoneLabel
+ */
 function renderAnalysis(analysis, forecast, zoneLabel) {
   setSafeText(aqiBadge, String(analysis.overall_aqi));
   aqiBadge.style.backgroundColor = analysis.color_hex;
@@ -47,26 +94,40 @@ function renderAnalysis(analysis, forecast, zoneLabel) {
   breakdownBody.replaceChildren();
   for (const row of analysis.breakdown) {
     const tr = document.createElement("tr");
-
-    const tdName = document.createElement("td");
-    setSafeText(tdName, row.label);
-
-    const tdVal = document.createElement("td");
-    setSafeText(tdVal, `${row.concentration} ${row.unit}`);
-
-    const tdSub = document.createElement("td");
-    setSafeText(tdSub, String(row.sub_aqi));
-
-    const tdCat = document.createElement("td");
-    setSafeText(tdCat, row.category);
-
-    tr.append(tdName, tdVal, tdSub, tdCat);
+    tr.append(
+      createCell(row.label),
+      createCell(`${row.concentration} ${row.unit}`),
+      createCell(String(row.sub_aqi)),
+      createCell(row.category)
+    );
     breakdownBody.appendChild(tr);
   }
 }
 
+/**
+ * Render city-wide zone comparison table sorted from cleanest to highest AQI.
+ * @param {Array<object>} stations
+ */
+function renderComparison(stations) {
+  const ranked = [...stations].sort(
+    (a, b) => a.analysis.overall_aqi - b.analysis.overall_aqi
+  );
+  comparisonBody.replaceChildren();
+  ranked.forEach((station, index) => {
+    const tr = document.createElement("tr");
+    tr.append(
+      createCell(`#${index + 1}`),
+      createCell(station.name),
+      createCell(`${station.analysis.overall_aqi} (${station.analysis.category})`),
+      createCell(station.forecast.direction),
+      createCell(`${station.green_cover_pct}%`)
+    );
+    comparisonBody.appendChild(tr);
+  });
+}
+
 function syncSimulatorInputs(readings) {
-  for (const key of ["pm25", "pm10", "o3", "no2", "so2", "co"]) {
+  for (const key of POLLUTANT_KEYS) {
     const input = document.getElementById(`sim-${key}`);
     if (input && readings[key] !== undefined) {
       input.value = String(readings[key]);
@@ -94,7 +155,10 @@ function renderAssistantReply(data) {
 
   const meta = document.createElement("p");
   meta.className = "muted";
-  setSafeText(meta, `Confidence: ${Math.round(data.confidence * 100)}% • Station: ${data.station_name}`);
+  setSafeText(
+    meta,
+    `Confidence: ${Math.round(data.confidence * 100)}% • Station: ${data.station_name}`
+  );
 
   const list = document.createElement("ul");
   for (const rec of data.recommendations) {
@@ -117,23 +181,18 @@ async function askAssistant(question) {
   if (!state.currentStation) return;
   setSafeText(assistantResponse, "Analyzing urban air quality...");
   try {
-    const res = await fetch("/api/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        question,
-        station_id: state.currentStation.id,
-        profile: profileSelect.value,
-        readings: state.customReadings,
-      }),
+    const { ok, data } = await postJson("/api/ask", {
+      question,
+      station_id: state.currentStation.id,
+      profile: profileSelect.value,
+      readings: state.customReadings,
     });
-    const data = await res.json();
-    if (!res.ok) {
+    if (!ok) {
       renderError(assistantResponse, data.error || "Unable to process request.");
       return;
     }
     renderAssistantReply(data);
-  } catch (err) {
+  } catch {
     renderError(assistantResponse, "Network error while contacting the Urban AI Assistant.");
   }
 }
@@ -152,8 +211,9 @@ async function loadStations() {
     }
     if (state.stations.length > 0) {
       selectStation(state.stations[0].id);
+      renderComparison(state.stations);
     }
-  } catch (err) {
+  } catch {
     setSafeText(aqiCategory, "Unable to load station data.");
   }
 }
@@ -166,6 +226,12 @@ contrastToggle.addEventListener("click", () => {
   const enabled = document.body.classList.toggle("high-contrast");
   contrastToggle.setAttribute("aria-pressed", String(enabled));
   setSafeText(contrastToggle, enabled ? "High Contrast: On" : "High Contrast: Off");
+});
+
+textScaleToggle.addEventListener("click", () => {
+  const enabled = document.body.classList.toggle("large-text");
+  textScaleToggle.setAttribute("aria-pressed", String(enabled));
+  setSafeText(textScaleToggle, enabled ? "Large Text: On" : "Large Text: Off");
 });
 
 askForm.addEventListener("submit", (event) => {
@@ -189,24 +255,22 @@ document.querySelectorAll(".btn-chip").forEach((btn) => {
 simulatorForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const readings = {};
-  for (const key of ["pm25", "pm10", "o3", "no2", "so2", "co"]) {
+  for (const key of POLLUTANT_KEYS) {
     readings[key] = Number(document.getElementById(`sim-${key}`).value);
   }
 
   try {
-    const res = await fetch("/api/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ readings, profile: profileSelect.value }),
+    const { ok, data } = await postJson("/api/analyze", {
+      readings,
+      profile: profileSelect.value,
     });
-    const data = await res.json();
-    if (!res.ok) {
+    if (!ok) {
       renderError(assistantResponse, data.error || "Invalid simulation values.");
       return;
     }
     state.customReadings = readings;
     renderAnalysis(data.analysis, null, "Custom Simulation");
-  } catch (err) {
+  } catch {
     renderError(assistantResponse, "Network error while running simulation.");
   }
 });

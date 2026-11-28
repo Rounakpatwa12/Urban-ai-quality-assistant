@@ -6,8 +6,9 @@ pollutants (PM2.5, PM10, O3, NO2, SO2, CO) with strict input validation.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,7 @@ AQI_CATEGORIES: Tuple[AQICategory, ...] = (
         name="Moderate",
         min_aqi=51,
         max_aqi=100,
-        color_hex="#8A6D00",
+        color_hex="#7A5F00",
         text_color_hex="#FFFFFF",
         badge_label="MODERATE",
         health_summary="Acceptable air quality; sensitive individuals should consider limiting prolonged outdoor exertion.",
@@ -162,24 +163,23 @@ def calculate_sub_index(pollutant: str, concentration: float) -> int:
         Integer AQI sub-index clamped to [0, 500].
 
     Raises:
-        ValueError: If pollutant is unknown or concentration is negative/NaN.
+        ValueError: If pollutant is unknown or concentration is negative/non-finite.
     """
     key = pollutant.strip().lower()
     if key not in POLLUTANT_BREAKPOINTS:
         raise ValueError(f"Unsupported pollutant: {pollutant!r}")
     if not isinstance(concentration, (int, float)) or isinstance(concentration, bool):
         raise ValueError("Concentration must be a numeric value.")
-    if concentration < 0 or concentration != concentration:  # NaN check
+
+    value = float(concentration)
+    if value < 0 or not math.isfinite(value):
         raise ValueError("Concentration must be a non-negative finite number.")
 
     breakpoints = POLLUTANT_BREAKPOINTS[key]
-    value = float(concentration)
-
     for idx, (c_low, c_high, i_low, i_high) in enumerate(breakpoints):
         if value <= c_high or idx == len(breakpoints) - 1:
             clamped = min(value, c_high)
             if clamped < c_low and idx > 0:
-                # Handle small gaps between discrete EPA breakpoints by bridging from previous c_high
                 c_low = breakpoints[idx - 1][1]
             span = c_high - c_low
             if span <= 0:
@@ -228,18 +228,17 @@ def analyze_pollutants(readings: Dict[str, float]) -> Dict[str, object]:
     overall_aqi = sub_indices[dominant]
     category = get_aqi_category(overall_aqi)
 
-    breakdown: List[Dict[str, object]] = []
-    for key, sub_aqi in sub_indices.items():
-        breakdown.append(
-            {
-                "pollutant": key,
-                "label": POLLUTANT_LABELS[key],
-                "concentration": round(float(readings[key]), 2),
-                "unit": POLLUTANT_UNITS[key],
-                "sub_aqi": sub_aqi,
-                "category": get_aqi_category(sub_aqi).name,
-            }
-        )
+    breakdown: List[Dict[str, object]] = [
+        {
+            "pollutant": key,
+            "label": POLLUTANT_LABELS[key],
+            "concentration": round(float(readings[key]), 2),
+            "unit": POLLUTANT_UNITS[key],
+            "sub_aqi": sub_aqi,
+            "category": get_aqi_category(sub_aqi).name,
+        }
+        for key, sub_aqi in sub_indices.items()
+    ]
 
     return {
         "overall_aqi": overall_aqi,

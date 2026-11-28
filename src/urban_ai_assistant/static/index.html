@@ -15,7 +15,10 @@
         <h1>Urban AI Quality Assistant</h1>
         <p class="subtitle">Real-time EPA AQI analysis, short-term forecasting, and inclusive urban guidance</p>
       </div>
-      <div class="header-actions">
+      <div class="header-actions" role="group" aria-label="Accessibility display controls">
+        <button id="text-scale-toggle" type="button" class="btn btn-secondary" aria-pressed="false">
+          Large Text: Off
+        </button>
         <button id="contrast-toggle" type="button" class="btn btn-secondary" aria-pressed="false">
           High Contrast: Off
         </button>
@@ -27,24 +30,26 @@
     <section class="controls-bar card" aria-label="Monitoring station and audience settings">
       <div class="control-group">
         <label for="station-select">Urban Monitoring Zone</label>
-        <select id="station-select" name="station"></select>
+        <select id="station-select" name="station" aria-describedby="station-help"></select>
+        <span id="station-help" class="sr-only">Choose an urban monitoring station to inspect AQI and forecast.</span>
       </div>
       <div class="control-group">
         <label for="profile-select">Guidance Profile</label>
-        <select id="profile-select" name="profile">
+        <select id="profile-select" name="profile" aria-describedby="profile-help">
           <option value="general">General Public</option>
           <option value="sensitive">Sensitive Groups (Asthma / Children / Seniors)</option>
           <option value="commuter">Daily Commuter</option>
           <option value="planner">Urban Planner / Policy</option>
         </select>
+        <span id="profile-help" class="sr-only">Tailors AI recommendations to your selected audience.</span>
       </div>
     </section>
 
     <div class="grid-layout">
       <section class="card aqi-overview" aria-labelledby="overview-heading">
         <h2 id="overview-heading">Current Air Quality Overview</h2>
-        <div id="aqi-live-region" class="aqi-hero" aria-live="polite">
-          <div class="aqi-badge" id="aqi-badge">--</div>
+        <div id="aqi-live-region" class="aqi-hero" role="status" aria-live="polite">
+          <div class="aqi-badge" id="aqi-badge" aria-label="Air Quality Index score">--</div>
           <div>
             <p class="aqi-category" id="aqi-category">Loading...</p>
             <p class="aqi-meta" id="aqi-meta"></p>
@@ -53,11 +58,12 @@
         </div>
 
         <h3>3-Hour PM2.5 Trend Forecast</h3>
-        <div id="forecast-box" class="forecast-box" aria-live="polite"></div>
+        <div id="forecast-box" class="forecast-box" role="status" aria-live="polite"></div>
 
         <h3>Pollutant Breakdown</h3>
         <div class="table-wrap">
           <table>
+            <caption class="sr-only">Measured pollutant concentrations and EPA AQI sub-indices</caption>
             <thead>
               <tr>
                 <th scope="col">Pollutant</th>
@@ -73,11 +79,14 @@
 
       <section class="card assistant-panel" aria-labelledby="assistant-heading">
         <h2 id="assistant-heading">Ask the Urban AI Assistant</h2>
-        <p class="help-text">Ask about outdoor exercise, 3-hour forecasts, sensitive group safety, or urban policy.</p>
+        <p id="assistant-help" class="help-text">
+          Ask about outdoor exercise, 3-hour forecasts, sensitive group safety, city comparisons, or urban policy.
+        </p>
 
         <div class="quick-prompts" role="group" aria-label="Sample questions">
           <button type="button" class="btn btn-chip" data-question="Is it safe to run outside right now?">Safe to run?</button>
           <button type="button" class="btn btn-chip" data-question="What is the 3-hour forecast?">3-hour forecast</button>
+          <button type="button" class="btn btn-chip" data-question="Which area has the cleanest air?">Cleanest zone</button>
           <button type="button" class="btn btn-chip" data-question="What should sensitive groups do?">Sensitive groups</button>
           <button type="button" class="btn btn-chip" data-question="What urban planning actions help reduce pollution here?">Urban policy</button>
         </div>
@@ -91,17 +100,38 @@
               type="text"
               maxlength="500"
               required
+              aria-describedby="assistant-help"
               placeholder="e.g., Is it safe to bike to work this hour?"
             >
             <button type="submit" class="btn btn-primary">Ask AI</button>
           </div>
         </form>
 
-        <div id="assistant-response" class="assistant-response" aria-live="polite">
+        <div id="assistant-response" class="assistant-response" role="status" aria-live="polite">
           <p class="muted">Select a quick prompt or ask your own question to receive tailored guidance.</p>
         </div>
       </section>
     </div>
+
+    <section class="card comparison-panel" aria-labelledby="comparison-heading">
+      <h2 id="comparison-heading">City-Wide Zone Comparison</h2>
+      <p class="help-text">Live ranking across all urban monitoring zones from cleanest air to highest AQI.</p>
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">City-wide ranking of urban zones by AQI, trend, and green cover</caption>
+          <thead>
+            <tr>
+              <th scope="col">Rank</th>
+              <th scope="col">Monitoring Zone</th>
+              <th scope="col">AQI &amp; Status</th>
+              <th scope="col">3h Trend</th>
+              <th scope="col">Green Cover</th>
+            </tr>
+          </thead>
+          <tbody id="comparison-body"></tbody>
+        </table>
+      </div>
+    </section>
 
     <section class="card simulator-panel" aria-labelledby="simulator-heading">
       <h2 id="simulator-heading">Interactive Pollutant Simulator</h2>

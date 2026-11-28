@@ -7,8 +7,7 @@ import json
 import sys
 from typing import List, Optional
 
-from .aqi import analyze_pollutants
-from .assistant import URBAN_STATIONS, answer_urban_query
+from .assistant import URBAN_STATIONS, answer_urban_query, build_stations_summary
 from .server import run_server
 
 
@@ -38,6 +37,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ask the Urban AI Assistant a question from the command line.",
     )
     parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="Compare all urban monitoring zones sorted from cleanest to highest AQI.",
+    )
+    parser.add_argument(
         "--profile",
         default="general",
         choices=["general", "sensitive", "commuter", "planner"],
@@ -55,6 +59,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Run the CLI or web server and return an exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.compare:
+        ranked = sorted(
+            build_stations_summary(),
+            key=lambda item: int(item["analysis"]["overall_aqi"]),  # type: ignore[index]
+        )
+        if args.json:
+            print(json.dumps({"stations": ranked}, indent=2))
+        else:
+            print("\nCity-Wide Urban Air Quality Ranking (Cleanest to Highest AQI):")
+            for idx, item in enumerate(ranked, start=1):
+                analysis = item["analysis"]
+                print(
+                    f"  {idx}. {item['name']} — AQI {analysis['overall_aqi']} "  # type: ignore[index]
+                    f"({analysis['category']}) | Trend: {item['forecast']['direction']}"  # type: ignore[index]
+                )
+        return 0
 
     if args.ask is not None:
         try:

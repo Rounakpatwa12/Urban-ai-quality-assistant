@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import deque
@@ -29,7 +30,6 @@ class RateLimiter:
         cutoff = now - self.window_seconds
 
         with self._lock:
-            # Prevent unbounded growth in long-running servers
             if len(self._hits) > 1024:
                 stale_keys = [k for k, q in self._hits.items() if not q or q[-1] < cutoff]
                 for k in stale_keys:
@@ -65,7 +65,7 @@ def validate_readings_payload(raw_readings: object) -> Dict[str, float]:
         if isinstance(val, bool) or not isinstance(val, (int, float)):
             raise ValueError(f"Reading for {norm_key!r} must be a number.")
         num = float(val)
-        if num != num or num < 0 or num > MAX_CONCENTRATION_VALUE:
+        if not math.isfinite(num) or num < 0 or num > MAX_CONCENTRATION_VALUE:
             raise ValueError(
                 f"Reading for {norm_key!r} must be between 0 and {MAX_CONCENTRATION_VALUE}."
             )
@@ -86,11 +86,23 @@ def validate_profile(profile: object) -> str:
     return norm
 
 
+def validate_json_content_type(content_type: object) -> None:
+    """Ensure POST requests declare an application/json Content-Type."""
+    if not isinstance(content_type, str):
+        raise ValueError("Content-Type header must be application/json.")
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise ValueError("Content-Type must be application/json.")
+
+
 def security_headers(is_api: bool = True) -> Dict[str, str]:
     """Return hardened HTTP response headers."""
     headers = {
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
+        "X-Permitted-Cross-Domain-Policies": "none",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
         "Referrer-Policy": "no-referrer",
         "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
         "Content-Security-Policy": (

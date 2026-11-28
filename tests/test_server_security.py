@@ -5,11 +5,11 @@ import json
 import sys
 import unittest
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from urban_ai_assistant.security import RateLimiter, validate_readings_payload
+from urban_ai_assistant.security import RateLimiter, validate_json_content_type, validate_readings_payload
 from urban_ai_assistant.server import UrbanAssistantHandler
 
 
@@ -34,14 +34,15 @@ class _DummySocket:
 def _dispatch_request(
     method: str,
     path: str,
-    body: Dict[str, Any] | None = None,
+    body: Optional[Dict[str, Any]] = None,
+    content_type: str = "application/json",
     client_ip: str = "127.0.0.1",
 ) -> Tuple[int, Dict[str, str], bytes]:
     """Dispatch an HTTP request directly through UrbanAssistantHandler."""
     payload = json.dumps(body).encode("utf-8") if body is not None else b""
     headers = [f"{method} {path} HTTP/1.1", "Host: localhost"]
     if body is not None:
-        headers.append("Content-Type: application/json")
+        headers.append(f"Content-Type: {content_type}")
         headers.append(f"Content-Length: {len(payload)}")
     raw_http = ("\r\n".join(headers) + "\r\n\r\n").encode("utf-8") + payload
 
@@ -73,13 +74,21 @@ class TestServerAndSecurity(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(headers.get("Cross-Origin-Opener-Policy"), "same-origin")
+        self.assertEqual(headers.get("X-Permitted-Cross-Domain-Policies"), "none")
         self.assertEqual(json.loads(body.decode("utf-8"))["status"], "ok")
 
-    def test_stations_endpoint(self) -> None:
+    def test_stations_and_compare_endpoints(self) -> None:
         status, _, body = _dispatch_request("GET", "/api/stations")
         self.assertEqual(status, 200)
         data = json.loads(body.decode("utf-8"))
         self.assertGreaterEqual(len(data["stations"]), 4)
+
+        cmp_status, _, cmp_body = _dispatch_request("GET", "/api/compare")
+        self.assertEqual(cmp_status, 200)
+        ranked = json.loads(cmp_body.decode("utf-8"))["ranked_stations"]
+        aqis = [item["analysis"]["overall_aqi"] for item in ranked]
+        self.assertEqual(aqis, sorted(aqis))
 
     def test_static_index_served(self) -> None:
         status, headers, body = _dispatch_request("GET", "/")
@@ -104,9 +113,19 @@ class TestServerAndSecurity(unittest.TestCase):
         self.assertEqual(ask_status, 200)
         self.assertIn("Short-Term Air Quality Forecast", json.loads(ask_body.decode("utf-8"))["headline"])
 
-    def test_rejects_invalid_readings_and_traversal(self) -> None:
+    def test_rejects_invalid_content_type_readings_and_traversal(self) -> None:
         with self.assertRaises(ValueError):
             validate_readings_payload({"pm25": -5})
+        with self.assertRaises(ValueError):
+            validate_json_content_type("text/plain")
+
+        ct_status, _, _ = _dispatch_request(
+            "POST",
+            "/api/analyze",
+            {"readings": {"pm25": 10}},
+            content_type="text/plain",
+        )
+        self.assertEqual(ct_status, 400)
 
         bad_status, _, _ = _dispatch_request("POST", "/api/analyze", {"readings": {"pm25": -10}})
         self.assertEqual(bad_status, 400)

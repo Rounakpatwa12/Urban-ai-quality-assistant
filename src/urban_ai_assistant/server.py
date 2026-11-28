@@ -7,15 +7,21 @@ import mimetypes
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Tuple
 from urllib.parse import urlparse
 
 from .aqi import analyze_pollutants
-from .assistant import URBAN_STATIONS, answer_urban_query, forecast_pm25, generate_recommendations
+from .assistant import (
+    URBAN_STATIONS,
+    answer_urban_query,
+    build_stations_summary,
+    generate_recommendations,
+)
 from .security import (
     MAX_REQUEST_BODY_BYTES,
     RateLimiter,
     security_headers,
+    validate_json_content_type,
     validate_profile,
     validate_readings_payload,
 )
@@ -27,10 +33,6 @@ class UrbanAssistantHandler(BaseHTTPRequestHandler):
     """HTTP request handler serving static UI assets and JSON API endpoints."""
 
     rate_limiter = RateLimiter(max_requests=120, window_seconds=60.0)
-
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        """Emit concise server logs without leaking sensitive payloads."""
-        super().log_message(format, *args)
 
     def _send_json(self, status: HTTPStatus, payload: Dict[str, Any]) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -46,7 +48,6 @@ class UrbanAssistantHandler(BaseHTTPRequestHandler):
         clean_rel = "index.html" if rel_path in ("", "/") else rel_path.lstrip("/")
         target = (STATIC_DIR / clean_rel).resolve()
 
-        # Prevent directory traversal outside STATIC_DIR
         if STATIC_DIR.resolve() not in target.parents and target != STATIC_DIR.resolve():
             self._send_json(HTTPStatus.FORBIDDEN, {"error": "Access denied."})
             return
@@ -66,6 +67,7 @@ class UrbanAssistantHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _read_json_body(self) -> Dict[str, Any]:
+        validate_json_content_type(self.headers.get("Content-Type"))
         raw_len = self.headers.get("Content-Length")
         if raw_len is None:
             raise ValueError("Missing Content-Length header.")
@@ -98,39 +100,26 @@ class UrbanAssistantHandler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self) -> None:  # noqa: N802
-        """Handle GET requests for health, stations, and static frontend files."""
+        """Handle GET requests for health, stations, comparison, and static UI."""
         if not self._check_rate_limit():
             return
 
-        parsed_url = urlparse(self.path)
-        path = parsed_url.path
+        path = urlparse(self.path).path
 
         if path == "/api/health":
             self._send_json(HTTPStatus.OK, {"status": "ok", "service": "urban-ai-quality-assistant"})
             return
 
         if path == "/api/stations":
-            stations_summary = []
-            for station_id, info in URBAN_STATIONS.items():
-                readings = dict(info["readings"])  # type: ignore[arg-type]
-                analysis = analyze_pollutants(readings)
-                history = list(info["hourly_pm25_history"])  # type: ignore[arg-type]
-                forecast = forecast_pm25(history, steps_ahead=3)
-                stations_summary.append(
-                    {
-                        "id": station_id,
-                        "name": info["name"],
-                        "zone": info["zone"],
-                        "traffic_index": info["traffic_index"],
-                        "green_cover_pct": info["green_cover_pct"],
-                        "readings": readings,
-                        "hourly_pm25_history": history,
-                        "analysis": analysis,
-                        "forecast": forecast,
-                        "recommendations": generate_recommendations(analysis, forecast=forecast),
-                    }
-                )
-            self._send_json(HTTPStatus.OK, {"stations": stations_summary})
+            self._send_json(HTTPStatus.OK, {"stations": build_stations_summary()})
+            return
+
+        if path == "/api/compare":
+            ranked = sorted(
+                build_stations_summary(),
+                key=lambda item: int(item["analysis"]["overall_aqi"]),  # type: ignore[index]
+            )
+            self._send_json(HTTPStatus.OK, {"ranked_stations": ranked})
             return
 
         self._send_static(path)
